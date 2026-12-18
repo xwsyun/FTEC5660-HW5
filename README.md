@@ -108,4 +108,69 @@ questions and the desks' answers were written for this course.
 
 ## Homework 5 solution
 
-(Write your report here: see the handout.)
+### 1. Learning a desk's reporting conventions
+
+```mermaid
+flowchart TD
+    A["Neutral instructions → baseline on check"] --> B["Score the incumbent on learn"]
+    B --> C["Group mistakes and correct controls by wording"]
+    C --> D["Creative model writes a complete candidate"]
+    D --> E["Score candidate on all 100 check questions"]
+    E --> F{"Gain ≥ 2 points or reach 100%?"}
+    F -->|Yes| G["Keep the candidate and clear the error cache"]
+    F -->|No| H["Keep the incumbent and its learn rows"]
+    G --> I{"Stopping condition met?"}
+    H --> I
+    I -->|Yes| J["Evaluate the best instructions once on test"]
+    I -->|No, accepted| B
+    I -->|No, rejected| C
+    B -->|No mistakes| J
+```
+
+I first measure a neutral analyst on `check`. For each wording family on `learn`, I take up to three mistakes, prioritising different directions and signs, plus one correct example (up to two for an error-free family). The optimizer sees the tables, questions, predictions and reference numbers. I ask it to reconstruct the arithmetic, distinguish a convention from a misread cell, and write a complete set of rules in variables. I keep a candidate if it gains at least two percentage points on the entire check set or improves to 100%. After rejection I resample the incumbent’s learn rows without another scoring pass. I stop at a perfect check score, no learn errors, two consecutive rejections or five proposals. Empty rewrites, a model-call check and elapsed-time checks provide additional exits. The analyst uses one call to select the cells and write a numeric expression. The supplied `calc()` evaluates it without rounding, with a numeric fallback for replies without a usable formula.
+
+Even if all five rounds require fresh learn scores, the loop uses at most **1,005 calls** on the specified splits: 100 baseline calls plus five rounds of 80 learn calls, one rewrite and 100 check calls. The held-out evaluation has its own counter.
+
+### 2. Public-desk run
+
+![Check accuracy of the initial analyst and every proposed rewrite](check_scores.png)
+
+| Round | Check accuracy | Decision | Best so far |
+|---|---:|---|---:|
+| 0 | 53/100 | Initial instructions | 53% |
+| 1 | 100/100 | Accepted, then stopped | 100% |
+
+**Held-out test: 100/100 (100%).** The first proposal gained 47 percentage points. Another round could not improve the validation score. The run from a fresh clone used 281 calls during learning (100 + 80 + 1 + 100) and 100 separate calls for the final test. It took 2.0 minutes with `deepseek-v4-flash`. These observations describe one public run. The private desk learns its own prompt from scratch.
+
+The [round history](history.csv) includes the full proposed prompt and the acceptance decision. The [test predictions](results.csv) give the two numbers and correctness flag for each question.
+
+### 3. What the optimizer learned
+
+The exact [winning instructions](best_instructions.txt) separate wording families that look similar. Let `b` and `f` be the earlier and later values, and `n` the number of elapsed years. For share and ratio questions, `A` is the first row named and `B` the second.
+
+| Wording | Rule inferred on Harbour | Test correct |
+|---|---|---:|
+| Change | Signed percentage, `100 × (f − b) / b` | 25/25 |
+| Growth | Annual compound rate, `100 × ((f / b)^(1/n) − 1)` | 20/20 |
+| Share change | Later share minus earlier share, multiplied by 100, in percentage points | 20/20 |
+| By how much | `f − b` for an increase, `b − f` for a decrease, in table units | 15/15 |
+| Ratio | Same-year `A / B`, without scaling by 100 | 10/10 |
+| Average | Arithmetic mean of the named years | 10/10 |
+
+The sign is sensitive to phrasing. In T003, interest income fell from 1,826 to 1,737. The size of the decrease is positive 89. In T004, the Class B share fell from `403657038 / 514812675` to `393770507 / 504925318`. The signed answer is **−0.422637 percentage points**. Applying an absolute value to both would erase the direction of the second result.
+
+One phrase in the prompt deserves scrutiny. It calls the “by how much” rule an “absolute difference” and then asks to retain the sign if the direction conflicts with the wording. Those instructions could disagree on an inconsistent question. The explicit subtraction order is more precise. The prompt also leaves zero denominators unspecified. Neither issue caused a scored error here. The optimizer preserved precision through the calculation and did not introduce a rounding rule.
+
+### 4. Error analysis
+
+**No final test row failed the supplied tolerance.** The largest absolute discrepancy was T084 (growth in the opening unrecognised tax benefit). The model returned 15.8730526455 and the reference was 15.8731. Their difference of about 0.00004735 is consistent with the four-decimal reference. Calling this a failure would contradict the scorer.
+
+To examine an actual error, I froze the final run and separately replayed **T005** once with the initial instructions. This diagnostic was outside the optimization loop and did not change the selected prompt or the results file. Operating cash flow rose from 210,027 in 2017 to 339,096 in 2019. The initial analyst gave **61.4535%**, exactly the cumulative increase. Harbour expected **27.0644%**. The final analyst computed `100 × ((339096 / 210027)^(1/2) − 1)`. Both answers use the same two cells. The discrepancy comes from treating the two years as one interval instead of compounding over two annual periods. More arithmetic precision alone would leave that error intact.
+
+### 5. Reflection
+
+[What I would check before trusting an AI analyst (PDF)](reflection.pdf)
+
+### Reproducing this run
+
+Use Python 3.10 or newer, install `requirements.txt`, set `DEEPSEEK_API_KEY` locally and run `python3 hw5.py --desk public_desk`. The recorded run used Python 3.14, `langchain-core` 1.9.5 and `langchain-deepseek` 1.2.1. The optimizer samples at temperature 0.8, so rewrites and scores can vary. The diagram, chart and discussion above refer to the committed run. Local control-flow tests can be run without credentials with `python3 -m unittest test_loop`.
